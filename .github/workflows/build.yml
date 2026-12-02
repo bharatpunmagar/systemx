@@ -55,7 +55,9 @@ jobs:
         run: |
           set -euo pipefail
           ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          mkdir -p "$ANDROID_HOME"
+          sudo mkdir -p "$ANDROID_HOME"
+          sudo chown -R "$(id -un):$(id -gn)" "$ANDROID_HOME" 2>/dev/null || true
+          chmod -R u+rwX "$ANDROID_HOME" 2>/dev/null || true
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -name sdkmanager -type f -print -quit 2>/dev/null || true)"
@@ -66,13 +68,14 @@ jobs:
             mv /tmp/clt/cmdline-tools/* "$ANDROID_HOME/cmdline-tools/latest/"
             SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           fi
-          chmod +x "$SDKMANAGER"
+          [ -x "$SDKMANAGER" ] || sudo chmod +x "$SDKMANAGER" || true
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
           dirname "$SDKMANAGER" >> "$GITHUB_PATH"
-          "$SDKMANAGER" --version
+          "$SDKMANAGER" --version || true
 
       - name: Seed Android SDK licenses
         run: |
+          set -euo pipefail
           mkdir -p "$ANDROID_HOME/licenses"
           printf '%s\n' 24333f8a63b6825ea9c5514f83c2829b004d1fee > "$ANDROID_HOME/licenses/android-sdk-license"
           printf '%s\n' 84831b9409646a918e30573bab4c9c91346d8abd > "$ANDROID_HOME/licenses/android-sdk-preview-license"
@@ -80,6 +83,7 @@ jobs:
           printf '%s\n' 33b6a2b64607f11b759f320ef9dff4ae5c47d97a > "$ANDROID_HOME/licenses/android-googletv-license"
           printf '%s\n' 859f317696f67ef3d7f30a50a5560e7834b43903 > "$ANDROID_HOME/licenses/mips-android-sysimage-license"
           printf '%s\n' 859f317696f67ef3d7f30a50a5560e7834b43903 > "$ANDROID_HOME/licenses/android-sdk-arm-dbt-license"
+          ls -1 "$ANDROID_HOME/licenses"
 
       - uses: gradle/actions/setup-gradle@v4
         if: steps.layout.outputs.kind != 'flutter'
