@@ -21,7 +21,7 @@ env:
 jobs:
   apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - uses: actions/checkout@v4
@@ -39,7 +39,6 @@ jobs:
           fi
           { echo "kind=$kind"; echo "dir=$dir"; } >> "$GITHUB_OUTPUT"
           echo "detected: kind=$kind dir=$dir"
-          ls -a
 
       - uses: subosito/flutter-action@v2
         if: steps.layout.outputs.kind == 'flutter'
@@ -52,7 +51,25 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      - name: Locate Android SDK
+        run: |
+          set -euo pipefail
+          ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          mkdir -p "$ANDROID_HOME"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -name sdkmanager -type f -print -quit 2>/dev/null || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            curl -fsSL -o /tmp/clt.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q /tmp/clt.zip -d /tmp/clt
+            mkdir -p "$ANDROID_HOME/cmdline-tools/latest"
+            mv /tmp/clt/cmdline-tools/* "$ANDROID_HOME/cmdline-tools/latest/"
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          chmod +x "$SDKMANAGER"
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          dirname "$SDKMANAGER" >> "$GITHUB_PATH"
+          "$SDKMANAGER" --version
 
       - name: Seed Android SDK licenses
         run: |
@@ -63,11 +80,6 @@ jobs:
           printf '%s\n' 33b6a2b64607f11b759f320ef9dff4ae5c47d97a > "$ANDROID_HOME/licenses/android-googletv-license"
           printf '%s\n' 859f317696f67ef3d7f30a50a5560e7834b43903 > "$ANDROID_HOME/licenses/mips-android-sysimage-license"
           printf '%s\n' 859f317696f67ef3d7f30a50a5560e7834b43903 > "$ANDROID_HOME/licenses/android-sdk-arm-dbt-license"
-
-      - name: Install SDK packages
-        run: |
-          set +o pipefail
-          yes | sdkmanager --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - uses: gradle/actions/setup-gradle@v4
         if: steps.layout.outputs.kind != 'flutter'
@@ -113,15 +125,17 @@ jobs:
           set -euo pipefail
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore.jks"
           UNSIGNED="$(find . -name '*release*.apk' -not -path '*/intermediates/*' -print -quit)"
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -p -f 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f -print -quit)"
+          ZIPALIGN="$(dirname "$APKSIGNER")/zipalign"
+          "$ZIPALIGN" -p -f 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
+          "$APKSIGNER" sign \
             --ks "$RUNNER_TEMP/keystore.jks" \
             --ks-key-alias "$KEY_ALIAS" \
             --ks-pass "pass:$KEYSTORE_PASSWORD" \
             --key-pass "pass:$KEY_PASSWORD" \
             --out "$RUNNER_TEMP/app-release.apk" \
             "$RUNNER_TEMP/aligned.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$RUNNER_TEMP/app-release.apk"
+          "$APKSIGNER" verify "$RUNNER_TEMP/app-release.apk"
           rm -f "$RUNNER_TEMP/keystore.jks"
 
       - name: List APKs
