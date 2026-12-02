@@ -175,7 +175,7 @@ class MainActivity : AppCompatActivity() {
         urlTv = TextView(this)
         urlTv.textSize = 16f
         urlTv.setTextColor(0xFF00FF9C.toInt())
-        urlTv.isTextIsSelectable = true
+        urlTv.textIsSelectable = true
         urlTv.setPadding(0, dp(10), 0, dp(4))
         root.addView(urlTv)
 
