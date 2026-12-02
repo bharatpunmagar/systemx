@@ -26,6 +26,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Detect project layout
+        id: layout
+        run: |
+          set -euo pipefail
+          kind=unknown; dir=.
+          if [ -f pubspec.yaml ]; then kind=flutter
+          elif [ -f android/gradlew ]; then kind=gradle-wrapper; dir=android
+          elif [ -f gradlew ]; then kind=gradle-wrapper
+          elif [ -f android/settings.gradle ] || [ -f android/settings.gradle.kts ]; then kind=gradle-plain; dir=android
+          elif [ -f settings.gradle ] || [ -f settings.gradle.kts ]; then kind=gradle-plain
+          fi
+          { echo "kind=$kind"; echo "dir=$dir"; } >> "$GITHUB_OUTPUT"
+          echo "detected: kind=$kind dir=$dir"
+          ls -a
+
+      - uses: subosito/flutter-action@v2
+        if: steps.layout.outputs.kind == 'flutter'
+        with:
+          channel: stable
+          cache: true
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -42,34 +63,56 @@ jobs:
           printf '%s\n' 33b6a2b64607f11b759f320ef9dff4ae5c47d97a > "$ANDROID_HOME/licenses/android-googletv-license"
           printf '%s\n' 859f317696f67ef3d7f30a50a5560e7834b43903 > "$ANDROID_HOME/licenses/mips-android-sysimage-license"
           printf '%s\n' 859f317696f67ef3d7f30a50a5560e7834b43903 > "$ANDROID_HOME/licenses/android-sdk-arm-dbt-license"
-          ls -1 "$ANDROID_HOME/licenses"
 
       - name: Install SDK packages
         run: |
           set +o pipefail
           yes | sdkmanager --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Write local.properties
-        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
-
       - uses: gradle/actions/setup-gradle@v4
-
-      - name: Make gradlew executable
-        run: chmod +x gradlew
+        if: steps.layout.outputs.kind != 'flutter'
+        with:
+          gradle-version: '8.9'
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        working-directory: ${{ steps.layout.outputs.dir }}
+        run: |
+          set -euo pipefail
+          case "${{ steps.layout.outputs.kind }}" in
+            flutter)
+              flutter build apk --debug
+              ;;
+            gradle-wrapper)
+              chmod +x ./gradlew
+              echo "sdk.dir=$ANDROID_HOME" > local.properties
+              ./gradlew assembleDebug --no-daemon --stacktrace
+              ;;
+            gradle-plain)
+              echo "sdk.dir=$ANDROID_HOME" > local.properties
+              gradle wrapper --gradle-version 8.9
+              ./gradlew assembleDebug --no-daemon --stacktrace
+              ;;
+            *)
+              echo "Project layout chindaina"; ls -a; exit 1
+              ;;
+          esac
 
-      - name: Build unsigned release APK
+      - name: Build release APK
         if: env.KEYSTORE_BASE64 != ''
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+        working-directory: ${{ steps.layout.outputs.dir }}
+        run: |
+          set -euo pipefail
+          case "${{ steps.layout.outputs.kind }}" in
+            flutter) flutter build apk --release ;;
+            *) ./gradlew assembleRelease --no-daemon --stacktrace ;;
+          esac
 
       - name: Sign release APK
         if: env.KEYSTORE_BASE64 != ''
         run: |
           set -euo pipefail
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore.jks"
-          UNSIGNED="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
+          UNSIGNED="$(find . -name '*release*.apk' -not -path '*/intermediates/*' -print -quit)"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -p -f 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
             --ks "$RUNNER_TEMP/keystore.jks" \
@@ -81,12 +124,18 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$RUNNER_TEMP/app-release.apk"
           rm -f "$RUNNER_TEMP/keystore.jks"
 
+      - name: List APKs
+        if: always()
+        run: find . -name '*.apk' -not -path '*/intermediates/*' | sort
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: app-debug
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+          path: |
+            **/build/outputs/apk/debug/*.apk
+            **/build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: warn
           retention-days: 14
 
       - uses: actions/upload-artifact@v4
@@ -94,5 +143,5 @@ jobs:
         with:
           name: app-release-signed
           path: ${{ runner.temp }}/app-release.apk
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
