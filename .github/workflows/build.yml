@@ -2,6 +2,9 @@ name: build
 on: [push, workflow_dispatch]
 permissions:
   contents: read
+env:
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -11,9 +14,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - run: yes | sdkmanager --licenses > /dev/null 2>&1 || true
-      - run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - name: sdk
+        run: |
+          export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
